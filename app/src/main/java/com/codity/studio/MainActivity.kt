@@ -4,6 +4,10 @@ import android.app.Activity
 import android.os.Bundle
 import android.webkit.*
 import android.content.Intent
+import android.content.Context
+import android.content.ServiceConnection
+import android.content.ComponentName
+import android.os.IBinder
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -29,13 +33,47 @@ class MainActivity : Activity() {
     private lateinit var projects: File
     private var pendingAuthCallback: String? = null
     private var pendingDiscordCallback: String? = null
+    private var discordRpcConnection: com.discord.socialsdk.rpc.IDiscordRpcConnection? = null
+    private var discordRpcBound = false
+    private var discordRpcDetails = ""
+    private var discordRpcState = ""
+    private var discordRpcStartedAt = System.currentTimeMillis() / 1000
+    private val discordRpcCallback = object : com.discord.socialsdk.rpc.IDiscordRpcCallback.Stub() {
+        override fun onFrame(frame: String?) {
+            val message = frame ?: "Discord RPC response received."
+            if (::web.isInitialized) web.post { web.evaluateJavascript("window.codityRpcStatus && window.codityRpcStatus('frame', " + JSONObject.quote(message.take(220)) + ")", null) }
+        }
+        override fun onClose(code: Int, message: String?) {
+            discordRpcConnection = null
+            if (::web.isInitialized) web.post { web.evaluateJavascript("window.codityRpcStatus && window.codityRpcStatus('disconnected', " + JSONObject.quote("Discord RPC closed ($code): " + (message ?: "connection ended")) + ")", null) }
+        }
+    }
+    private val discordRpcServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            try {
+                val service = com.discord.socialsdk.rpc.IDiscordRpcService.Stub.asInterface(binder)
+                discordRpcConnection = service.connect(DISCORD_APP_ID.toLong(), "1", discordRpcCallback)
+                val connection = discordRpcConnection ?: throw IllegalStateException("Discord rejected the RPC handshake.")
+                sendDiscordRpcFrame(connection, discordRpcDetails, discordRpcState)
+                if (::web.isInitialized) web.post { web.evaluateJavascript("window.codityRpcStatus && window.codityRpcStatus('connected', 'Connected to Discord. Rich Presence update sent.')", null) }
+            } catch (e: Exception) {
+                if (::web.isInitialized) web.post { web.evaluateJavascript("window.codityRpcStatus && window.codityRpcStatus('error', " + JSONObject.quote(e.message ?: "Discord RPC handshake failed") + ")", null) }
+                stopDiscordRpcInternal()
+            }
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            discordRpcConnection = null
+            discordRpcBound = false
+            if (::web.isInitialized) web.post { web.evaluateJavascript("window.codityRpcStatus && window.codityRpcStatus('disconnected', 'Discord app disconnected.')", null) }
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(8,13,18)
-        window.navigationBarColor = android.graphics.Color.rgb(8,13,18)
+        window.statusBarColor = android.graphics.Color.rgb(8,8,8)
+        window.navigationBarColor = android.graphics.Color.rgb(8,8,8)
         projects = File(filesDir, "projects").apply { mkdirs() }
         web = WebView(this)
-        web.setBackgroundColor(android.graphics.Color.rgb(8,13,18))
+        web.setBackgroundColor(android.graphics.Color.rgb(8,8,8))
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = true
@@ -56,9 +94,45 @@ class MainActivity : Activity() {
         web.loadUrl("file:///android_asset/web/index.html")
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.data?.scheme=="codity"){ val raw=intent.data.toString(); web.post { web.evaluateJavascript("window.codityAuthCallback && window.codityAuthCallback("+JSONObject.quote(raw)+")",null) } }; if(intent.data?.scheme=="discord-$DISCORD_APP_ID"){ val raw=intent.data.toString(); web.post { web.evaluateJavascript("window.codityDiscordCallback && window.codityDiscordCallback("+JSONObject.quote(raw)+")",null) } } }
+    private fun sendDiscordRpcFrame(connection: com.discord.socialsdk.rpc.IDiscordRpcConnection, details: String, state: String) {
+        val activity = JSONObject()
+        if (details.isNotBlank()) activity.put("details", details)
+        if (state.isNotBlank()) activity.put("state", state)
+        activity.put("type", 0)
+        activity.put("timestamps", JSONObject().put("start", discordRpcStartedAt))
+        val frame = JSONObject().put("cmd", "SET_ACTIVITY")
+            .put("args", JSONObject().put("pid", android.os.Process.myPid()).put("activity", activity))
+            .put("nonce", System.currentTimeMillis().toString())
+        connection.sendFrame(frame.toString())
+    }
+    private fun stopDiscordRpcInternal() {
+        try { discordRpcConnection?.sendFrame(JSONObject().put("cmd", "SET_ACTIVITY").put("args", JSONObject().put("pid", android.os.Process.myPid()).put("activity", JSONObject.NULL)).put("nonce", System.currentTimeMillis().toString()).toString()) } catch (_: Exception) { }
+        try { discordRpcConnection?.disconnect() } catch (_: Exception) { }
+        discordRpcConnection = null
+        if (discordRpcBound) { try { unbindService(discordRpcServiceConnection) } catch (_: Exception) { }; discordRpcBound = false }
+    }
+    override fun onDestroy() { stopDiscordRpcInternal(); super.onDestroy() }
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() else super.onBackPressed() }
 
     inner class CodityBridge {
+        @JavascriptInterface fun discordRpcStart(details: String, state: String): String = try {
+            require(details.length <= 128 && state.length <= 128) { "Activity text must be 128 characters or fewer." }
+            require(details.isNotBlank() || state.isNotBlank()) { "Enter activity details or state." }
+            discordRpcDetails = details.trim(); discordRpcState = state.trim(); discordRpcStartedAt = System.currentTimeMillis() / 1000
+            if (discordRpcConnection != null) {
+                sendDiscordRpcFrame(discordRpcConnection!!, discordRpcDetails, discordRpcState)
+                "UPDATED"
+            } else {
+                if (!discordRpcBound) {
+                    val intent = Intent("com.discord.socialsdk.rpc.IDiscordRpcService").setPackage("com.discord")
+                    val ok = bindService(intent, discordRpcServiceConnection, Context.BIND_AUTO_CREATE)
+                    if (!ok) throw IllegalStateException("Discord RPC service unavailable. Update Discord and make sure you are signed in.")
+                    discordRpcBound = true
+                }
+                "CONNECTING"
+            }
+        } catch (e: Exception) { "ERROR:" + (e.message ?: e.javaClass.simpleName) }
+        @JavascriptInterface fun discordRpcStop(): String = try { stopDiscordRpcInternal(); "OK" } catch (_: Exception) { "ERROR" }
         private fun safeName(s: String) = s.trim().replace(Regex("[^A-Za-z0-9._ -]"), "_").take(64).ifBlank { "Untitled" }
         private fun project(name: String): File { val f = File(projects, safeName(name)); require(f.canonicalPath.startsWith(projects.canonicalPath + File.separator)); return f }
         @JavascriptInterface fun listProjects(): String = try { JSONArray().also { a -> projects.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name.lowercase() }?.forEach { d -> a.put(JSONObject().put("name",d.name).put("updated",d.lastModified())) } }.toString() } catch(e:Exception){"[]"}
@@ -75,7 +149,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun deleteProject(name:String):String = try { val d=project(name); if(!d.exists()) "NOT_FOUND" else { d.deleteRecursively(); "OK" } } catch(e:Exception){"ERROR"}
         @JavascriptInterface fun renameProject(oldName:String,newName:String):String = try { val a=project(oldName); val b=project(newName); if(!a.exists()||b.exists()) "INVALID" else if(a.renameTo(b)) "OK" else "ERROR" } catch(e:Exception){"ERROR"}
         @JavascriptInterface fun exportProject(name:String):String = try { val d=project(name); if(!d.exists()) "NOT_FOUND" else { val out=File(cacheDir,safeName(name)+".zip"); ZipOutputStream(FileOutputStream(out)).use { z -> fun add(f:File,base:String){ f.listFiles()?.forEach { c -> val p=if(base.isEmpty()) c.name else "$base/${c.name}"; if(c.isDirectory)add(c,p) else { z.putNextEntry(ZipEntry(p)); FileInputStream(c).use{it.copyTo(z)}; z.closeEntry() } } }; add(d,"") }; "ZIP_READY:"+out.name } } catch(e:Exception){"ERROR:"+e.message}
-        @JavascriptInterface fun appInfo():String = JSONObject().put("version","3.1.0").put("android",android.os.Build.VERSION.RELEASE).put("sdk",android.os.Build.VERSION.SDK_INT).put("projects",projects.absolutePath).toString()
+        @JavascriptInterface fun appInfo():String = JSONObject().put("version","4.0.0").put("android",android.os.Build.VERSION.RELEASE).put("sdk",android.os.Build.VERSION.SDK_INT).put("projects",projects.absolutePath).toString()
         // Termux integration uses its documented RUN_COMMAND service. Commands are always
         // initiated by an explicit user action in the Runtime screen; Codity does not run them at startup.
         @JavascriptInterface fun termuxInfo(): String = try {

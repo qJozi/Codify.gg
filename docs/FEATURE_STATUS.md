@@ -1,54 +1,38 @@
-# Codity v3.1.0 — feature status
+# Codity 4.0.0 — feature status
 
-Legend: **Implemented in source** means code exists; it does not imply a successful Android build or device test. **Not verified** means the current environment lacked the required runtime/device.
+**Implemented in source** does not mean tested on a physical device. The current source has not been compiled by an Android SDK in this environment.
 
 | Area | Status | Detail |
 |---|---|---|
-| Android shell / branding | Implemented in source; build not verified | Kotlin Activity, local WebView UI, teal/charcoal Codity identity, Android 11 target compatibility. |
-| Local project manager | Partial | Create/list/open/read/write/rename/delete; nested file creation via editor; ZIP generation in app cache. No SAF import/export picker, move/copy UI, recycle bin, or duplicate project. |
-| Code editor | Implemented in source; CodeMirror network/device test pending | CodeMirror 6, HTML/CSS/JavaScript/JSON/Python language modes, search, line numbers, active line, indentation, lightweight formatting, file selection, save/autosave. Offline textarea fallback. No LSP, debugger, semantic completion, or diagnostics. |
-| Preview | Partial | Combines index.html/style.css/app.js in sandboxed iframe. Not a project build, dev server, framework runner, or full routing preview. |
-| Visual designer | Implemented starter designer; device QA pending | Resizable SVG artboard, background/grid, rectangle/ellipse/text/line layers, touch drag, property editing, layer ordering, duplicate/delete, undo/redo, project persistence, SVG/HTML/CSS export. No bezier/path editor, components, multi-select, constraints, or responsive breakpoints. |
-| Design-to-code | Partial | Emits a separate generated design.html; does not merge into handwritten source. |
-| API tester | Partial | HTTP methods and JSON body/response; endpoint CORS/network restrictions apply. No full header/query/auth/history UI. |
-| Toolbox | Partial | JSON, Base64, URL, UUID, basic color conversion. |
-| Themes | Partial | Six palette choices alter accent/background/panel tokens. Not six fully audited syntax/editor theme systems. |
-| Native credential storage | Implemented in source; device verification pending | AES-GCM with Android Keystore key, exposed only through narrow named-key bridge. |
-| Supabase Auth | Implemented in source; live provider verification pending | Email/password sign-in, sign-up, sign-out, refresh restore, PKCE OAuth code exchange. Requires user's project URL/key and enabled providers. |
-| GitHub Device Flow | Implemented in source; live provider verification pending | Device code, verification URL/code, polling, expiry/denial handling, encrypted user token, repository metadata lookup. |
-| Git operations | Not implemented | GitHub Device Flow and repository metadata lookup only; local clone/fetch/commit/branch/pull/push are not implemented. |
-| Discord | SDK bundled; login not implemented | SDK Java API inspected. Callback construction requires native handle not exposed by supplied package's Java API. No fake RPC/presence. |
-| Termux / runtimes | Partial | Detect Termux and permission; launch explicit user commands in Termux. No in-app output, project-folder sharing, process control, or toolchain inventory. |
-| AI assistant | Not implemented | No provider, code generation, or approval diff workflow. |
-| Android APK / install / device QA | Not verified | No Gradle executable, Android SDK, emulator, or Galaxy A20s attached to build environment. |
+| Android shell | Implemented in source; build pending | Kotlin Activity, local WebView UI, Android 11 target compatibility. |
+| UI / branding | Implemented in source; device QA pending | Monochrome black-and-white redesign, larger touch targets, glass cards, welcome/login first impression, floating bottom dock. |
+| Local project manager | Partial | Create/list/open/read/write/rename/delete; nested file creation and ZIP archive generation. |
+| Code editor | Implemented in source; device QA pending | CodeMirror 6 with HTML/CSS/JavaScript/JSON/Python modes, search, line numbers, formatting helpers, save/autosave; textarea fallback. No LSP/debugger. |
+| Preview | Partial | Sandboxed HTML/CSS/JS preview; not a framework/build runner. |
+| Visual designer | Starter implementation | SVG artboard, basic shapes, drag, properties, layers, undo/redo, export. Not a full Figma replacement. |
+| API tester / toolbox | Partial | HTTP tester and JSON/Base64/URL/UUID/color utilities. |
+| Secure storage | Implemented in source; device verification pending | AES-GCM with Android Keystore. |
+| Supabase Auth | Implemented in source; live provider verification pending | Email/password, refresh restore, PKCE OAuth. Requires user's Supabase project configuration. |
+| GitHub account linking | Implemented in source; live provider verification pending | GitHub Device Flow, encrypted token storage, profile name/avatar, repository metadata/access check. Requires the configured GitHub App client ID and Device Flow enabled. |
+| Git operations | Not implemented | No local clone/fetch/commit/branch/pull/push engine in Codity. GitHub account linking is not the same as a full Git client. |
+| Discord account linking | Implemented in source; live verification pending | OAuth2 Authorization Code + PKCE with `identify`; fetches `/users/@me`; refreshes token; encrypted storage; profile name/username/avatar display. Requires exact redirect URI and Public Client configuration in Discord Developer Portal. |
+| Discord Rich Presence RPC | Experimental source implementation; not verified | Binds to Discord Android Social SDK RPC service and sends a basic activity payload. Requires a compatible Discord Android app signed in and the registered application ID. Confirm behavior on-device before claiming production support. |
+| Termux runtime | Partial | Detects Termux/permission and launches user-entered commands. No output capture or Codity project-folder sync. |
+| AI assistant | Not implemented | No provider or code-generation workflow. |
+| APK build / device QA | Not verified here | Use the existing GitHub Actions workflow to build the debug APK; test on the target phone. |
 
-## Discord account linking update (2026-12-25)
+## Discord configuration
 
-- Implemented Android OAuth2 Authorization Code + PKCE sign-in using the Discord public application ID `1585702042154959121`.
-- Callback URI: `discord-1585702042154959121:/authorize/callback` (must be registered in the Discord Developer Portal OAuth2 redirect list; Public Client must be enabled for the client-side PKCE exchange).
-- Requests the least-privilege `identify` scope; profile is read from `/api/v10/users/@me`.
-- Authorization code exchange and refresh run in native Kotlin over HTTPS. Access/refresh token material is stored with the existing AES-GCM Android Keystore bridge; tokens are not returned to JavaScript.
-- Added Android deep-link intent filter and callback dispatch, sign-in, session restoration, refresh, profile display and local token revocation on disconnect.
-- Not verified on a physical device or against a live Discord application in this environment. Requires the redirect URI above to be registered and a successful Galaxy A20s sign-in test.
-- This is account login/account linking, not proof that Discord Social SDK Rich Presence publishing is integrated. The supplied Java wrapper's authentication callback constructor requires a native callback handle; no fake callback is created.
+OAuth redirect URI:
 
+`discord-1585702042154959121:/authorize/callback`
 
-## Termux Runtime Manager — initial bridge (v3.0.2)
+Enable Public Client and register the redirect URI in the Discord Developer Portal. Account linking uses the `identify` scope. Rich Presence RPC is separate and should be tested with Discord installed and signed in.
 
-- [x] Detect installed Termux package and version.
-- [x] Detect Android `RUN_COMMAND` permission grant.
-- [x] Open Termux and Codity App info settings.
-- [x] Launch explicit user-entered commands in a foreground Termux shell session.
-- [x] Provide a basic environment-check command preset.
-- [ ] Capture stdout/stderr in Codity.
-- [ ] Share/sync Codity private project files into a Termux-accessible workspace.
-- [ ] Track sessions and provide stop/restart controls.
-- [ ] Detect installed Node/Python/Java/C++ toolchains and versions in-app.
+## GitHub configuration
 
-The bridge requires Termux `allow-external-apps = true` and the user-granted `com.termux.permission.RUN_COMMAND` permission. It has not yet been built or device-tested.
+The GitHub App's OAuth Client ID is configured in the app source. Device Flow must be enabled. The current connection requests `offline_access` for expiring tokens. GitHub App permissions (not OAuth scopes) determine repository access, subject to the app installation. No push or repository mutation is performed by the GitHub linking screen.
 
+## Icon licensing
 
-## v3.1.0 IDE and designer update
-- CodeMirror 6 integration with HTML/CSS/JavaScript/JSON/Python language extensions, editor search, line wrapping, active-line and line-number support. CodeMirror loads from version-pinned esm.sh modules; offline fallback textarea remains. No LSP, debugger, or semantic completion.
-- Expanded SVG visual designer: artboard dimensions/background/grid, draggable object layers, text/rectangle/ellipse/line primitives, property editor, layer ordering, duplicate/delete, undo/redo, project-persisted design.json, SVG/HTML/CSS export.
-- Build/device verification remains pending in an Android SDK environment.
+The floating dock currently uses original inline vector glyphs. No Flaticon assets are embedded. Before adding downloaded Flaticon assets to a source archive or APK distributed to others, confirm that the selected license explicitly permits that distribution and add the required attribution where applicable.

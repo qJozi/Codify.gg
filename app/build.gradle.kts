@@ -7,8 +7,8 @@ android {
         applicationId = "com.codity.studio"
         minSdk = 23
         targetSdk = 32
-        versionCode = 6
-        versionName = "3.1.0"
+        versionCode = 7
+        versionName = "4.0.0"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
